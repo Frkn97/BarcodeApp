@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Barkod Ürün Durumu Sorgulama</title>
+  <style>
+    :root {
+      --bg: #1e1e1e;
+      --card: #2a2a2a;
+      --highlight: #4caf50;
+      --warning: #ffeb3b;
+      --error: #f44336;
+      --info: #2196f3;
+      --text: #ffffff;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Segoe UI", sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+      min-height: 100vh;
+      box-sizing: border-box;
+    }
+
+    header {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      max-width: 800px;
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      font-size: 24px;
+      margin: 0;
+    }
+
+    #cameraSelect {
+      padding: 10px;
+      border-radius: 5px;
+      font-size: 14px;
+      background-color: var(--card);
+      color: var(--text);
+      border: 1px solid #555;
+      cursor: pointer;
+    }
+
+    #videoContainer {
+      position: relative;
+      display: inline-block;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 3px solid #888;
+      background-color: var(--card);
+      max-width: 500px;
+      width: 100%;
+      margin-bottom: 20px;
+    }
+
+    video {
+      width: 100%;
+      display: block;
+    }
+
+    .highlight {
+      position: absolute;
+      top: 20%;
+      left: 10%;
+      width: 80%;
+      height: 60%;
+      border: 4px solid var(--highlight);
+      border-radius: 10px;
+      pointer-events: none;
+      display: none;
+      transition: border-color 0.3s ease;
+    }
+
+    .status {
+      margin-top: 15px;
+      padding: 15px;
+      font-weight: bold;
+      border-radius: 8px;
+      max-width: 500px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+    }
+
+    .green { background-color: var(--highlight); color: white; }
+    .yellow { background-color: var(--warning); color: black; }
+    .red { background-color: var(--error); color: white; }
+    .blue { background-color: var(--info); color: white; }
+
+    #productInfo {
+      margin-top: 20px;
+      padding: 20px;
+      background-color: var(--card);
+      border-radius: 10px;
+      max-width: 500px;
+      width: 100%;
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+      display: none;
+      text-align: left;
+    }
+
+    #productInfo p {
+      margin: 5px 0;
+      font-size: 16px;
+    }
+
+    #productInfo strong {
+      color: var(--highlight);
+    }
+
+    @media (max-width: 600px) {
+      h1 { font-size: 20px; }
+      #cameraSelect { font-size: 12px; padding: 8px; }
+      .status, #productInfo { padding: 12px; font-size: 14px; }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>Barkod Ürün Durumu</h1>
+    <select id="cameraSelect"></select>
+  </header>
+
+  <div id="videoContainer">
+    <video id="video" autoplay muted playsinline></video>
+    <div id="highlight" class="highlight"></div>
+  </div>
+
+  <div id="status" class="status yellow">Kamera başlatılıyor...</div>
+
+  <div id="productInfo">
+    <p><strong>Barkod:</strong> <span id="infoBarcode"></span></p>
+    <p><strong>Ürün Adı:</strong> <span id="infoProductName"></span></p>
+    <p><strong>Durum:</strong> <span id="infoStatus"></span></p>
+    <p><strong>Konum:</strong> <span id="infoLocation"></span></p>
+  </div>
+
+  <script type="module">
+    import { BrowserMultiFormatReader } from 'https://cdn.jsdelivr.net/npm/@zxing/browser@latest/+esm';
+    import { BarcodeFormat, DecodeHintType } from 'https://cdn.jsdelivr.net/npm/@zxing/library@latest/+esm';
+
+    const hints = new Map();
+    hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+      BarcodeFormat.EAN_13,
+      BarcodeFormat.CODE_128,
+      BarcodeFormat.QR_CODE,
+      BarcodeFormat.DATA_MATRIX,
+      BarcodeFormat.AZTEC,
+      BarcodeFormat.CODE_39,
+      BarcodeFormat.ITF,
+      BarcodeFormat.UPC_A,
+      BarcodeFormat.UPC_E
+    ]);
+
+    const codeReader = new BrowserMultiFormatReader(hints);
+    const videoElement = document.getElementById('video');
+    const statusDiv = document.getElementById('status');
+    const cameraSelect = document.getElementById('cameraSelect');
+    const highlightBox = document.getElementById('highlight');
+    const productInfoDiv = document.getElementById('productInfo');
+    const infoBarcodeSpan = document.getElementById('infoBarcode');
+    const infoProductNameSpan = document.getElementById('infoProductName');
+    const infoStatusSpan = document.getElementById('infoStatus');
+    const infoLocationSpan = document.getElementById('infoLocation');
+
+    let currentDeviceId = null;
+    let isProcessingBarcode = false;
+    let currentControls = null;
+    let scannedBarcodes = new Map(); // Set yerine Map kullanıyoruz
+
+    async function listCamerasAndStart() {
+      try {
+        const devices = await BrowserMultiFormatReader.listVideoInputDevices();
+        cameraSelect.innerHTML = '';
+
+        if (devices.length === 0) {
+          statusDiv.textContent = "🔴 Cihazda video giriş aygıtı bulunamadı!";
+          statusDiv.className = "status red";
+          return;
+        }
+
+        currentDeviceId = localStorage.getItem('selectedCameraId');
+        if (!currentDeviceId || !devices.find(d => d.deviceId === currentDeviceId)) {
+          const backCamera = devices.find(d => d.label.toLowerCase().includes('back') || d.label.toLowerCase().includes('arka'));
+          const frontCamera = devices.find(d => d.label.toLowerCase().includes('front') || d.label.toLowerCase().includes('ön'));
+          currentDeviceId = (backCamera || frontCamera || devices[0]).deviceId;
+          localStorage.setItem('selectedCameraId', currentDeviceId);
+        }
+
+        devices.forEach(device => {
+          const option = document.createElement('option');
+          option.value = device.deviceId;
+          option.text = device.label || `Kamera ${cameraSelect.length + 1}`;
+          cameraSelect.appendChild(option);
+        });
+        cameraSelect.value = currentDeviceId;
+        startCamera(currentDeviceId);
+
+      } catch (err) {
+        statusDiv.textContent = `🔴 Kamera hatası: ${err.message}`;
+        statusDiv.className = "status red";
+      }
+    }
+
+    async function startCamera(deviceId) {
+      if (currentControls) currentControls.stop();
+      isProcessingBarcode = false;
+      productInfoDiv.style.display = 'none';
+      statusDiv.textContent = "🟡 Okumaya çalışılıyor...";
+      statusDiv.className = "status yellow";
+      highlightBox.style.display = "none";
+
+      try {
+        currentControls = await codeReader.decodeFromVideoDevice(deviceId, videoElement, async (result, error) => {
+          if (result && !isProcessingBarcode) {
+            const barcodeText = result.getText();
+
+            if (scannedBarcodes.has(barcodeText)) {
+              isProcessingBarcode = true;
+              highlightBox.style.display = "block";
+              highlightBox.style.borderColor = "var(--info)";
+              statusDiv.textContent = `🔵 Barkod zaten okundu: ${barcodeText}`;
+              statusDiv.className = "status blue";
+
+              // Kaydedilmiş ürünü al ve tekrar göster
+              const data = scannedBarcodes.get(barcodeText);
+              infoBarcodeSpan.textContent = barcodeText;
+              infoProductNameSpan.textContent = data.product_name;
+              infoStatusSpan.textContent = data.status;
+              infoLocationSpan.textContent = data.location;
+              productInfoDiv.style.display = 'block';
+
+              setTimeout(() => {
+                isProcessingBarcode = false;
+                highlightBox.style.display = "none";
+                statusDiv.textContent = "🟡 Okumaya çalışılıyor...";
+                statusDiv.className = "status yellow";
+                productInfoDiv.style.display = 'none';
+              }, 2000);
+              return;
+            }
+
+            isProcessingBarcode = true;
+            highlightBox.style.display = "block";
+            highlightBox.style.borderColor = "#2196f3";
+            statusDiv.textContent = `🔵 Barkod Okundu: ${barcodeText} - Sorgulanıyor...`;
+            statusDiv.className = "status blue";
+
+            try {
+              const response = await fetch('http://localhost:3000/get-product-status', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ barcode: barcodeText })
+              });
+
+              const data = await response.json();
+
+              if (response.ok) {
+                statusDiv.textContent = `✅ Ürün bulundu: ${data.product_name}`;
+                statusDiv.className = "status green";
+                highlightBox.style.borderColor = "#4caf50";
+                infoBarcodeSpan.textContent = barcodeText;
+                infoProductNameSpan.textContent = data.product_name;
+                infoStatusSpan.textContent = data.status;
+                infoLocationSpan.textContent = data.location;
+                productInfoDiv.style.display = 'block';
+                
+                scannedBarcodes.set(barcodeText, data); // Başarılı veriyi Map'e kaydet
+              } else {
+                statusDiv.textContent = `❌ Hata: ${data.message || 'Bilinmeyen Hata'}`;
+                statusDiv.className = "status red";
+                highlightBox.style.borderColor = "#f44336";
+                productInfoDiv.style.display = 'none';
+              }
+            } catch (fetchError) {
+              statusDiv.textContent = `🔴 API Hatası: ${fetchError.message}`;
+              statusDiv.className = "status red";
+              highlightBox.style.borderColor = "#f44336";
+              productInfoDiv.style.display = 'none';
+            } finally {
+              setTimeout(() => {
+                isProcessingBarcode = false;
+                highlightBox.style.display = "none";
+                statusDiv.textContent = "🟡 Okumaya çalışılıyor...";
+                statusDiv.className = "status yellow";
+                productInfoDiv.style.display = 'none';
+              }, 4000);
+            }
+          } else if (error && error.name === "NotFoundException") {
+            if (!isProcessingBarcode) {
+              productInfoDiv.style.display = 'none';
+              statusDiv.textContent = "🟡 Okumaya çalışılıyor...";
+              statusDiv.className = "status yellow";
+              highlightBox.style.display = "none";
+            }
+          }
+        }, hints);
+      } catch (err) {
+        statusDiv.textContent = `🔴 Kamera başlatılamadı: ${err.message}`;
+        statusDiv.className = "status red";
+      }
+    }
+
+    cameraSelect.addEventListener("change", () => {
+      currentDeviceId = cameraSelect.value;
+      localStorage.setItem('selectedCameraId', currentDeviceId);
+      startCamera(currentDeviceId);
+    });
+
+    listCamerasAndStart();
+  </script>
+</body>
+</html>

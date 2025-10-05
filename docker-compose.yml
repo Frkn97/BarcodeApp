@@ -1,0 +1,62 @@
+version: '3.8'
+services:
+  db:
+    image: mysql:8.0
+    container_name: mysql_db
+    environment:
+      MYSQL_ROOT_PASSWORD: root_password
+      MYSQL_DATABASE: product_db
+      MYSQL_USER: user
+      MYSQL_PASSWORD: password
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uuser", "-ppassword"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: ./backend
+    container_name: node_backend
+    ports:
+      - "3000:3000"
+    environment:
+      MYSQL_HOST: db
+      MYSQL_USER: user
+      MYSQL_PASSWORD: password
+      MYSQL_DATABASE: product_db
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: .
+    container_name: nginx_frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+      
+  # Yeni eklenecek phpMyAdmin servisi
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin
+    container_name: phpmyadmin_web
+    links:
+      - db:db # phpMyAdmin'in 'db' servisini 'db' hostname'iyle görmesini sağlar
+    environment:
+      PMA_HOST: db # phpMyAdmin'in bağlanacağı MySQL host adı (Docker ağında 'db' servisi)
+      PMA_PORT: 3306 # MySQL portu
+      MYSQL_ROOT_PASSWORD: root_password # phpMyAdmin'in bağlanacağı root parolası
+      UPLOAD_LIMIT: 100M # İsteğe bağlı: Yükleme boyutunu artırır
+    ports:
+      - "8081:80" # Host'taki 8081 portunu phpMyAdmin'in 80 portuna yönlendir
+    depends_on:
+      db:
+        condition: service_healthy # db servisi sağlıklı olana kadar bekle
+
+volumes:
+  mysql_data:
